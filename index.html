@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Order Monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#6b7686; --line:#e3e6eb; --accent:#2f6fed; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161c; --card:#1b212a; --text:#e8ecf1; --muted:#98a2b3; --line:#2a323d; --accent:#6c9bff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+  h1 { margin:0 0 4px; font-size:1.4rem; }
+  .sub { color:var(--muted); font-size:.9rem; margin-bottom:20px; }
+  .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .kpi { font-size:2rem; font-weight:600; }
+  .label { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th,td { text-align:right; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th:first-child,td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; font-size:.8rem; }
+  .wide { grid-column:1 / -1; }
+  canvas { max-height:280px; }
+</style>
+</head>
+<body>
+<h1>Live Order Monitor</h1>
+<div class="sub" id="status">Waiting for data…</div>
+
+<div class="grid">
+  <div class="card"><div class="label">Orders (current window)</div><div class="kpi" id="kpi-orders">–</div></div>
+  <div class="card"><div class="label">Revenue (current window)</div><div class="kpi" id="kpi-revenue">–</div></div>
+
+  <div class="card wide">
+    <div class="label">By category</div>
+    <table>
+      <thead><tr><th>Category</th><th>Orders</th><th>Revenue</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="card"><div class="label">Revenue by category</div><canvas id="bar"></canvas></div>
+  <div class="card"><div class="label">Revenue per window (recent)</div><canvas id="line"></canvas></div>
+</div>
+
+<script>
+const REFRESH_MS = 3000;
+const money = n => "$" + Number(n).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+
+const bar = new Chart(document.getElementById("bar"), {
+  type: "bar",
+  data: { labels: [], datasets: [{ label: "Revenue", data: [], backgroundColor: accent() }] },
+  options: { plugins: { legend: { display: false } }, animation: false }
+});
+const line = new Chart(document.getElementById("line"), {
+  type: "line",
+  data: { labels: [], datasets: [{ label: "Revenue", data: [], borderColor: accent(), tension: .25 }] },
+  options: { plugins: { legend: { display: false } }, animation: false }
+});
+
+async function refresh() {
+  try {
+    const d = await (await fetch("/api/metrics")).json();
+    if (!d.window) return;
+    const cats = d.categories;
+    document.getElementById("kpi-orders").textContent =
+      cats.reduce((s, c) => s + c.total_orders, 0).toLocaleString();
+    document.getElementById("kpi-revenue").textContent =
+      money(cats.reduce((s, c) => s + c.total_revenue, 0));
+    document.getElementById("status").textContent =
+      `Window ${new Date(d.window.start + "Z").toLocaleTimeString()} – ` +
+      `${new Date(d.window.end + "Z").toLocaleTimeString()} · refreshed ${new Date().toLocaleTimeString()}`;
+
+    document.getElementById("rows").innerHTML = cats.map(c =>
+      `<tr><td>${c.category}</td><td>${c.total_orders}</td><td>${money(c.total_revenue)}</td></tr>`).join("");
+
+    bar.data.labels = cats.map(c => c.category);
+    bar.data.datasets[0].data = cats.map(c => c.total_revenue);
+    bar.update();
+
+    line.data.labels = d.history.map(h => new Date(h.window_start + "Z").toLocaleTimeString());
+    line.data.datasets[0].data = d.history.map(h => h.revenue);
+    line.update();
+  } catch (e) {
+    document.getElementById("status").textContent = "Dashboard cannot reach the server";
+  }
+}
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
